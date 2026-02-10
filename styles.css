@@ -48,12 +48,12 @@ body {
 }
 
 .portrait-main {
-    background-image: url('images/portrait-main.png');
+    background-image: url('images/portrait-alt.png');
     z-index: 2;
 }
 
 .portrait-alt {
-    background-image: url('images/portrait-alt.png');
+    background-image: url('images/portrait-main.png');
     z-index: 3;
     clip-path: circle(0px at 50% 50%);
     transition: clip-path 0.05s ease-out;
