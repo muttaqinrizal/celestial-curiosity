@@ -6,8 +6,9 @@ let cursorY = mouseY;
 let lastMouseX = mouseX;
 let lastMouseY = mouseY;
 let velocity = 0;
+let isMouseActive = false;
 
-// Elements
+// Elements (cached once)
 const cursorHighlight = document.querySelector('.cursor-highlight');
 const portraitAlt = document.querySelector('.portrait-alt');
 const cursorEchoes = document.querySelector('.cursor-echoes');
@@ -16,186 +17,250 @@ const parallaxElements = document.querySelectorAll('.name-container, .navigation
 
 // Constants
 const CURSOR_SIZE = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cursor-size'));
+const CURSOR_HALF = CURSOR_SIZE / 2;
 const CURSOR_DELAY = 0.15;
 const ECHO_THRESHOLD = 15;
 const PARALLAX_STRENGTH = 0.02;
 
-// Track mouse movement
-document.addEventListener('mousemove', (e) => {
-    mouseX = e.clientX;
-    mouseY = e.clientY;
-    
-    // Calculate velocity
-    const dx = mouseX - lastMouseX;
-    const dy = mouseY - lastMouseY;
-    velocity = Math.sqrt(dx * dx + dy * dy);
-    
-    lastMouseX = mouseX;
-    lastMouseY = mouseY;
-    
-    // Add cursor active class
-    document.body.classList.add('cursor-active');
-    
-    // Create echoes on fast movement
-    if (velocity > ECHO_THRESHOLD) {
-        createEcho(mouseX, mouseY);
+// Echo element pool (avoid DOM create/destroy churn)
+const ECHO_POOL_SIZE = 20;
+const echoPool = [];
+let echoPoolIndex = 0;
+
+function initEchoPool() {
+    for (let i = 0; i < ECHO_POOL_SIZE; i++) {
+        const echo = document.createElement('div');
+        echo.className = 'cursor-echo';
+        echo.style.display = 'none';
+        cursorEchoes.appendChild(echo);
+        echoPool.push(echo);
     }
-    
-    // Update parallax
-    updateParallax(mouseX, mouseY);
-});
-
-// Hide cursor when leaving window
-document.addEventListener('mouseleave', () => {
-    document.body.classList.remove('cursor-active');
-});
-
-document.addEventListener('mouseenter', () => {
-    document.body.classList.add('cursor-active');
-});
-
-// Smooth cursor follow animation
-function animateCursor() {
-    // Smooth lerp (linear interpolation) for cursor position
-    cursorX += (mouseX - cursorX) * CURSOR_DELAY;
-    cursorY += (mouseY - cursorY) * CURSOR_DELAY;
-    
-    // Update cursor highlight position
-    cursorHighlight.style.left = `${cursorX}px`;
-    cursorHighlight.style.top = `${cursorY}px`;
-    
-    // Update portrait reveal mask
-    portraitAlt.style.clipPath = `circle(${CURSOR_SIZE / 2}px at ${cursorX}px ${cursorY}px)`;
-    
-    // Check text inversions
-    checkTextInversion();
-    
-    requestAnimationFrame(animateCursor);
 }
+initEchoPool();
 
-// Create echo effect
-function createEcho(x, y) {
-    const echo = document.createElement('div');
-    echo.className = 'cursor-echo';
-    echo.style.left = `${x}px`;
-    echo.style.top = `${y}px`;
-    echo.style.width = `${CURSOR_SIZE}px`;
-    echo.style.height = `${CURSOR_SIZE}px`;
-    
-    cursorEchoes.appendChild(echo);
-    
-    // Remove echo after animation
-    setTimeout(() => {
-        echo.remove();
-    }, 600);
-}
-
-// Check if cursor is over interactive text elements
-function checkTextInversion() {
-    const cursorRadius = CURSOR_SIZE / 2;
-    
-    interactiveTexts.forEach(element => {
-        const rect = element.getBoundingClientRect();
-        const elementCenterX = rect.left + rect.width / 2;
-        const elementCenterY = rect.top + rect.height / 2;
-        
-        // Calculate distance from cursor to element center
-        const dx = cursorX - elementCenterX;
-        const dy = cursorY - elementCenterY;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        
-        // Check if cursor overlaps with element
-        const isOverlapping = distance < (cursorRadius + Math.max(rect.width, rect.height) / 2);
-        
-        if (isOverlapping) {
-            element.classList.add('inverted');
-        } else {
-            element.classList.remove('inverted');
-        }
+// Cached element rects (recalculated on resize, not every frame)
+let cachedRects = [];
+function cacheElementRects() {
+    cachedRects = Array.from(interactiveTexts).map(el => {
+        const rect = el.getBoundingClientRect();
+        return {
+            element: el,
+            centerX: rect.left + rect.width / 2,
+            centerY: rect.top + rect.height / 2,
+            halfSize: Math.max(rect.width, rect.height) / 2,
+        };
     });
 }
+cacheElementRects();
 
-// Parallax effect
-function updateParallax(x, y) {
-    const centerX = window.innerWidth / 2;
-    const centerY = window.innerHeight / 2;
-    
-    const offsetX = (x - centerX) * PARALLAX_STRENGTH;
-    const offsetY = (y - centerY) * PARALLAX_STRENGTH;
-    
-    parallaxElements.forEach(element => {
-        // Move opposite to cursor (parallax effect)
-        element.style.transform = `translate(${-offsetX}px, ${-offsetY}px)`;
-    });
-}
-
-// Animated Grid Background
+// Canvas setup
 const canvas = document.getElementById('gridCanvas');
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { alpha: true });
 
-// Set canvas size
 function resizeCanvas() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+    // Use devicePixelRatio for sharp rendering on HiDPI but cap at 2x
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = window.innerWidth * dpr;
+    canvas.height = window.innerHeight * dpr;
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    ctx.scale(dpr, dpr);
+    cacheElementRects();
 }
-
 resizeCanvas();
-window.addEventListener('resize', resizeCanvas);
+
+// Debounced resize handler
+let resizeTimeout;
+window.addEventListener('resize', () => {
+    clearTimeout(resizeTimeout);
+    resizeTimeout = setTimeout(resizeCanvas, 150);
+});
 
 // Grid parameters
 const gridSize = 40;
 let gridOffsetX = 0;
 let gridOffsetY = 0;
 
-// Draw and animate grid
-function drawGrid() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    
-    // Calculate grid offset based on cursor position
-    const influenceX = (cursorX / canvas.width - 0.5) * 20;
-    const influenceY = (cursorY / canvas.height - 0.5) * 20;
-    
-    gridOffsetX += (influenceX - gridOffsetX) * 0.05;
-    gridOffsetY += (influenceY - gridOffsetY) * 0.05;
-    
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.03)';
-    ctx.lineWidth = 1;
-    
-    // Draw vertical lines
-    for (let x = gridOffsetX % gridSize; x < canvas.width; x += gridSize) {
-        // Calculate distance from cursor for subtle pulsing effect
-        const distFromCursor = Math.abs(x - cursorX);
-        const maxDist = canvas.width / 2;
-        const proximity = 1 - Math.min(distFromCursor / maxDist, 1);
-        const alpha = 0.02 + proximity * 0.03;
-        
-        ctx.strokeStyle = `rgba(0, 0, 0, ${alpha})`;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, canvas.height);
-        ctx.stroke();
+// Track mouse movement (lightweight — just update coords)
+document.addEventListener('mousemove', (e) => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+
+    // Calculate velocity
+    const dx = mouseX - lastMouseX;
+    const dy = mouseY - lastMouseY;
+    velocity = Math.sqrt(dx * dx + dy * dy);
+
+    lastMouseX = mouseX;
+    lastMouseY = mouseY;
+
+    // Add cursor active class (only toggle once)
+    if (!isMouseActive) {
+        isMouseActive = true;
+        document.body.classList.add('cursor-active');
     }
-    
-    // Draw horizontal lines
-    for (let y = gridOffsetY % gridSize; y < canvas.height; y += gridSize) {
-        const distFromCursor = Math.abs(y - cursorY);
-        const maxDist = canvas.height / 2;
-        const proximity = 1 - Math.min(distFromCursor / maxDist, 1);
-        const alpha = 0.02 + proximity * 0.03;
-        
-        ctx.strokeStyle = `rgba(0, 0, 0, ${alpha})`;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(canvas.width, y);
-        ctx.stroke();
+
+    // Create echoes on fast movement
+    if (velocity > ECHO_THRESHOLD) {
+        createEcho(mouseX, mouseY);
     }
-    
-    requestAnimationFrame(drawGrid);
+}, { passive: true });
+
+// Parallax via mousemove is fine — it's lightweight
+document.addEventListener('mousemove', (e) => {
+    const centerX = window.innerWidth / 2;
+    const centerY = window.innerHeight / 2;
+    const offsetX = (e.clientX - centerX) * PARALLAX_STRENGTH;
+    const offsetY = (e.clientY - centerY) * PARALLAX_STRENGTH;
+
+    for (let i = 0; i < parallaxElements.length; i++) {
+        parallaxElements[i].style.transform = `translate(${-offsetX}px, ${-offsetY}px)`;
+    }
+}, { passive: true });
+
+// Hide cursor when leaving window
+document.addEventListener('mouseleave', () => {
+    isMouseActive = false;
+    document.body.classList.remove('cursor-active');
+});
+
+document.addEventListener('mouseenter', () => {
+    isMouseActive = true;
+    document.body.classList.add('cursor-active');
+});
+
+// Reuse echo elements from pool instead of create/destroy
+function createEcho(x, y) {
+    const echo = echoPool[echoPoolIndex];
+    echoPoolIndex = (echoPoolIndex + 1) % ECHO_POOL_SIZE;
+
+    // Reset animation by removing and re-adding class
+    echo.style.display = '';
+    echo.style.transform = `translate(${x - CURSOR_HALF}px, ${y - CURSOR_HALF}px)`;
+    echo.style.width = `${CURSOR_SIZE}px`;
+    echo.style.height = `${CURSOR_SIZE}px`;
+
+    // Force reflow to restart animation
+    echo.classList.remove('cursor-echo-active');
+    void echo.offsetWidth; // minimal reflow trigger
+    echo.classList.add('cursor-echo-active');
 }
 
-// Start animations
-animateCursor();
-drawGrid();
+// Check if cursor is over interactive text elements (uses cached rects)
+function checkTextInversion() {
+    for (let i = 0; i < cachedRects.length; i++) {
+        const cached = cachedRects[i];
+        const dx = cursorX - cached.centerX;
+        const dy = cursorY - cached.centerY;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        const isOverlapping = distance < (CURSOR_HALF + cached.halfSize);
+
+        if (isOverlapping) {
+            cached.element.classList.add('inverted');
+        } else {
+            cached.element.classList.remove('inverted');
+        }
+    }
+}
+
+// Draw grid on canvas (batched by alpha for fewer state changes)
+function drawGrid(w, h) {
+    ctx.clearRect(0, 0, w, h);
+
+    // Calculate grid offset based on cursor position
+    const influenceX = (cursorX / w - 0.5) * 20;
+    const influenceY = (cursorY / h - 0.5) * 20;
+
+    gridOffsetX += (influenceX - gridOffsetX) * 0.05;
+    gridOffsetY += (influenceY - gridOffsetY) * 0.05;
+
+    ctx.lineWidth = 1;
+
+    // Batch lines: group by approximate alpha to reduce strokeStyle changes
+    // Use 3 alpha buckets instead of per-line alpha
+    const alphaLow = 0.02;
+    const alphaMid = 0.035;
+    const alphaHigh = 0.05;
+    const thresholdMid = 0.33;
+    const thresholdHigh = 0.66;
+
+    // Collect lines into buckets
+    const halfW = w / 2;
+    const halfH = h / 2;
+
+    const buckets = [
+        { alpha: alphaLow, lines: [] },
+        { alpha: alphaMid, lines: [] },
+        { alpha: alphaHigh, lines: [] },
+    ];
+
+    // Vertical lines
+    for (let x = gridOffsetX % gridSize; x < w; x += gridSize) {
+        const proximity = 1 - Math.min(Math.abs(x - cursorX) / halfW, 1);
+        const bucket = proximity < thresholdMid ? 0 : proximity < thresholdHigh ? 1 : 2;
+        buckets[bucket].lines.push(x, 0, x, h); // x1, y1, x2, y2
+    }
+
+    // Horizontal lines (offset in array by marking with negative sentinel — or just separate arrays)
+    const hBuckets = [
+        { alpha: alphaLow, lines: [] },
+        { alpha: alphaMid, lines: [] },
+        { alpha: alphaHigh, lines: [] },
+    ];
+
+    for (let y = gridOffsetY % gridSize; y < h; y += gridSize) {
+        const proximity = 1 - Math.min(Math.abs(y - cursorY) / halfH, 1);
+        const bucket = proximity < thresholdMid ? 0 : proximity < thresholdHigh ? 1 : 2;
+        hBuckets[bucket].lines.push(0, y, w, y);
+    }
+
+    // Draw all buckets (6 draw calls instead of N per-line calls)
+    for (let b = 0; b < 3; b++) {
+        const vLines = buckets[b].lines;
+        const hLines = hBuckets[b].lines;
+
+        if (vLines.length === 0 && hLines.length === 0) continue;
+
+        ctx.strokeStyle = `rgba(0, 0, 0, ${buckets[b].alpha})`;
+        ctx.beginPath();
+
+        for (let i = 0; i < vLines.length; i += 4) {
+            ctx.moveTo(vLines[i], vLines[i + 1]);
+            ctx.lineTo(vLines[i + 2], vLines[i + 3]);
+        }
+
+        for (let i = 0; i < hLines.length; i += 4) {
+            ctx.moveTo(hLines[i], hLines[i + 1]);
+            ctx.lineTo(hLines[i + 2], hLines[i + 3]);
+        }
+
+        ctx.stroke();
+    }
+}
+
+// Single unified animation loop (instead of two separate rAF loops)
+function animate() {
+    // Smooth lerp for cursor position
+    cursorX += (mouseX - cursorX) * CURSOR_DELAY;
+    cursorY += (mouseY - cursorY) * CURSOR_DELAY;
+
+    // Update cursor highlight via transform (GPU-accelerated, no layout trigger)
+    cursorHighlight.style.transform = `translate(${cursorX - CURSOR_HALF}px, ${cursorY - CURSOR_HALF}px)`;
+
+    // Update portrait reveal mask
+    portraitAlt.style.clipPath = `circle(${CURSOR_HALF}px at ${cursorX}px ${cursorY}px)`;
+
+    // Check text inversions (uses cached rects)
+    checkTextInversion();
+
+    // Draw animated grid
+    drawGrid(window.innerWidth, window.innerHeight);
+
+    requestAnimationFrame(animate);
+}
+
+// Start single animation loop
+requestAnimationFrame(animate);
 
 // Smooth scroll for anchor links
 document.querySelectorAll('a[href^="#"]').forEach(anchor => {
@@ -203,9 +268,7 @@ document.querySelectorAll('a[href^="#"]').forEach(anchor => {
         e.preventDefault();
         const target = document.querySelector(this.getAttribute('href'));
         if (target) {
-            target.scrollIntoView({
-                behavior: 'smooth'
-            });
+            target.scrollIntoView({ behavior: 'smooth' });
         }
     });
 });

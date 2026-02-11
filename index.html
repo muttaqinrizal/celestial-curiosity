@@ -5,9 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rizal Muttaqin - Portfolio</title>
     <meta name="description" content="Personal portfolio of Rizal Muttaqin">
+
+    <!-- Preconnect to font origins -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=Inter:wght@300;400&display=swap" rel="stylesheet">
+
+    <!-- Preload critical images -->
+    <link rel="preload" href="images/portrait-alt.webp" as="image" type="image/webp">
+    <link rel="preload" href="images/portrait-main.webp" as="image" type="image/webp">
+
+    <!-- Non-render-blocking font loading with swap -->
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=Inter:wght@300;400&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript>
+        <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=Inter:wght@300;400&display=swap" rel="stylesheet">
+    </noscript>
+
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -50,6 +62,6 @@
         </div>
     </footer>
     
-    <script src="script.js"></script>
+    <script src="script.js" defer></script>
 </body>
 </html>
